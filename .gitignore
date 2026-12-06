@@ -1,0 +1,20 @@
+# Virtual Environment
+.venv/
+.venv
+env
+
+# Python
+__pycache__/
+*.py[cod]
+
+# Django
+db.sqlite3
+*.log
+staticfiles/
+
+# Secrets
+.env
+
+# Editor
+.idea/
+
