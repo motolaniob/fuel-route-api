@@ -1,4 +1,3 @@
-
 """
 Fuel stop optimization.
 
@@ -183,7 +182,7 @@ def optimize_fuel_stops(
             # Drive to the first cheaper station.
             next_station = min(
                 cheaper_stations,
-                key=lambda station: station["mile_marker"],
+                key=lambda station: (station["mile_marker"], station["price"]),
             )
 
             distance_to_next = (

@@ -35,18 +35,17 @@ def get_route(origin, destination):
             params=params,
             timeout=(3, 10),
         )
-        response.raise_for_status()
-
-        data = response.json()
+        try:
+            data = response.json()
+        except ValueError:
+            response.raise_for_status()
+            raise RuntimeError("OSRM returned invalid JSON") from None
 
     except requests.RequestException as exc:
         raise RuntimeError(f"OSRM request failed: {exc}") from exc
 
-    except ValueError as exc:
-        raise RuntimeError("OSRM returned invalid JSON") from exc
-
     # Handle unsuccessful routing responses.
-    if data.get("code") == "NoRoute":
+    if data.get("code") == "NoRoute" or data.get("code") == "NoSegment":
         return None
 
     if data.get("code") != "Ok":

@@ -1,7 +1,5 @@
 import numpy as np
-
 from .models import Station
-
 
 _station_cache = None
 

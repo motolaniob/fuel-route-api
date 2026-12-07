@@ -1,4 +1,4 @@
-from django.core.management import BaseCommand
+from django.core.management import BaseCommand, CommandError
 import pandas as pd
 from django.conf import settings
 from routing.models import Station
@@ -118,6 +118,8 @@ class Command(BaseCommand):
             )
             for row in df.itertuples(index=False)
         ]
+        if not stations:
+            raise CommandError("No stations found to import from the file")
         with transaction.atomic():
             Station.objects.all().delete()
             Station.objects.bulk_create(stations, batch_size=1000)
