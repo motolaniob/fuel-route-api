@@ -15,7 +15,7 @@ def normalize_city(city):
         r"^SAINT\s+": "ST ",
         r"^MOUNT\s+": "MT ",
         r"^FORT\s+": "FT ",
-        r"^MC\s+": "MC ",
+        r"^MC\s+": "MC",
     }
 
     for pattern, replacement in replacements.items():
@@ -43,7 +43,7 @@ class Command(BaseCommand):
 
         # Calculating spread for data on duplicate opus_ids
         dup_count = df["opis_id"].duplicated().sum()
-        self.stdout.write(f"Duplicate OPIS ID rows: {dup_count}")
+        self.stdout.write(f"Extra rows because of Duplicate OPIS IDs: {dup_count}")
 
         if dup_count > 0:
             stats = df.groupby("opis_id")["price"].agg(["max", "min", "size"])
@@ -69,26 +69,27 @@ class Command(BaseCommand):
         self.stdout.write(f"Gazetteer rows: {len(gaz)}")
 
         # Normalize city names (both sides), strip place-type suffix (Gazetteer only)
-        df['city'] = normalize_city(df['city'])
-        gaz['city'] = normalize_city(gaz['city'])
+        df['city_key'] = normalize_city(df['city'])
+        gaz['city_key'] = normalize_city(gaz['city'])
 
         # Strip place-type suffix (Gazetteer only)
         suffix = (r"\s+(CITY AND BOROUGH|CITY|TOWN|VILLAGE|CDP|BOROUGH|"
                   r"MUNICIPALITY|TOWNSHIP|PLANTATION|COMUNIDAD|ZONA URBANA)$")
 
-        gaz['city'] = gaz['city'].str.replace(
+        gaz['city_key'] = gaz['city_key'].str.replace(
             suffix, "", regex=True
         ).str.strip()
-        self.stdout.write(str(gaz['city'].head(10)))
 
         # One row per (city, state)
         gaz_before = len(gaz)
-        gaz = gaz.drop_duplicates(subset=['city', 'state'])
+        gaz['is_cdp'] = gaz['city'].str.upper().str.endswith(' CDP')
+        gaz = gaz.sort_values('is_cdp', kind='stable')
+        gaz = gaz.drop_duplicates(subset=['city_key', 'state'])
         self.stdout.write(f"Gazetteer rows {gaz_before} -> {len(gaz)} after dropping duplicate city/state pairs")
 
         # Merge stations onto city coordinates
         stations_before = len(df)
-        merged = df.merge(gaz, how='left', on=['city', 'state'], validate='m:1')
+        merged = df.merge(gaz[['city_key','state','lng','lat']], how='left', on=['city_key', 'state'], validate='m:1')
         self.stdout.write(f"Stations before merge: {stations_before}, after: {len(merged)}")
 
         # Unmatched report, then drop
@@ -96,14 +97,13 @@ class Command(BaseCommand):
         unmatched_count = int(unmatched_mask.sum())
         unmatched_pct = unmatched_count / len(merged) * 100
         self.stdout.write(f"Unmatched: {unmatched_count} ({unmatched_pct:.1f}%)")
-        samples = merged[unmatched_mask][['city', 'state']].drop_duplicates().head(20)
+        samples = merged[unmatched_mask][['city_key', 'state']].drop_duplicates().head(20)
         self.stdout.write(samples.to_string(index=False))
         self.stdout.write(str(merged[unmatched_mask]['state'].value_counts().head(10)))
 
         df = merged[~unmatched_mask].reset_index(drop=True)
         self.stdout.write(f"Stations with coordinates: {len(df)}")
 
-        self.stdout.write(self.style.SUCCESS('Successfully imported stations'))
 
         stations = [
             Station(
