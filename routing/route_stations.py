@@ -2,8 +2,9 @@ import numpy as np
 
 
 EARTH_RADIUS_MILES = 3958.7613
-MAX_DISTANCE_MILES = 5.0
-
+MAX_DISTANCE_MILES = 10.0
+MILES_PER_DEGREE_LATITUDE = EARTH_RADIUS_MILES * np.pi /180
+MAX_BOX_LATITUDE = 89.9  # keeps cos(latitude) above zero in the margin calculation
 
 def haversine(lat1, lng1, lat2, lng2):
     """
@@ -74,11 +75,70 @@ def cumulative_route_distance(route_coordinates):
     )
 
 
+def thin_route(route_coordinates, total_distance):
+    """
+    Reduce route vertices to approximately one point per mile.
+
+    Calculates cumulative distance using haversine, then scales
+    the distances to match OSRM's total distance exactly.
+
+    Returns:
+        thinned_coordinates: NumPy array of (lat, lng) coordinates.
+        thinned_cumulative_miles: NumPy array of cumulative miles.
+    """
+
+    route = np.asarray(route_coordinates, dtype=float)
+
+    # Reuse existing validation and cumulative-distance calculation.
+    cumulative_miles = cumulative_route_distance(route)
+
+    if len(route) == 0:
+        return route, cumulative_miles
+
+    if not np.isfinite(total_distance) or total_distance < 0:
+        raise ValueError("total_distance must be a finite, non-negative value.")
+
+    # Scale haversine distances to match OSRM's total distance.
+    if cumulative_miles[-1] > 0:
+        cumulative_miles *= total_distance / cumulative_miles[-1]
+        cumulative_miles = np.minimum(cumulative_miles, total_distance)
+        cumulative_miles[-1] = total_distance
+
+    # Find the first vertex at or beyond each one-mile interval.
+    targets = np.arange(
+        0,
+        total_distance,
+        1,
+        dtype=float,
+    )
+
+    indices = np.searchsorted(
+        cumulative_miles,
+        targets,
+        side="left",
+    )
+
+    # Always retain the first and last vertices.
+    indices = np.unique(
+        np.concatenate((
+            [0],
+            indices,
+            [len(route) - 1],
+        ))
+    )
+
+    thinned_coordinates = route[indices]
+    thinned_cumulative_miles = cumulative_miles[indices]
+
+    return thinned_coordinates, thinned_cumulative_miles
+
+
 def get_stations_along_route(
     route_coordinates,
+    cumulative_miles,
     station_cache,
     max_distance=MAX_DISTANCE_MILES,
-    chunk_size=1000,
+    chunk_size=250,
 ):
     """
     Find stations within max_distance miles of a route.
@@ -96,9 +156,6 @@ def get_stations_along_route(
 
     if route.ndim != 2 or route.shape[1] != 2:
         raise ValueError("Route coordinates must have shape (n, 2).")
-
-    if len(route) == 0:
-        return []
 
     if len(route) < 2:
         raise ValueError("Route must contain at least two coordinates.")
@@ -144,8 +201,24 @@ def get_stations_along_route(
     ):
         raise ValueError("Station cache contains invalid coordinates.")
 
-    # Calculate cumulative route distance.
-    cumulative_miles = cumulative_route_distance(route)
+    #Validate cumulative miles
+    cumulative_miles = np.asarray(cumulative_miles, dtype=float)
+
+    if (
+            cumulative_miles.ndim != 1
+            or len(cumulative_miles) != len(route)
+    ):
+        raise ValueError(
+            "Cumulative distances must match the route coordinates."
+        )
+
+    if (
+            not np.isfinite(cumulative_miles).all()
+            or np.any(np.diff(cumulative_miles) < 0)
+    ):
+        raise ValueError(
+            "Cumulative distances must be finite and non-decreasing."
+        )
 
     route_lats = route[:, 0]
     route_lngs = route[:, 1]
@@ -155,15 +228,15 @@ def get_stations_along_route(
 
     # Bounding-box prefilter.
     # A conservative margin is used to avoid excluding nearby stations.
-    lat_margin = max_distance / 69.0
+    lat_margin = max_distance / MILES_PER_DEGREE_LATITUDE 
 
     max_abs_lat = min(
-        89.9,
+        MAX_BOX_LATITUDE,
         np.max(np.abs(route_lats)) + lat_margin,
     )
 
     lng_margin = max_distance / (
-        69.0 * np.cos(np.radians(max_abs_lat))
+        MILES_PER_DEGREE_LATITUDE  * np.cos(np.radians(max_abs_lat))
     )
 
     candidate_mask = (
@@ -265,6 +338,7 @@ def get_stations_along_route(
                     - cumulative_miles[segment_index]
                 )
             )
+            mile_marker = min(mile_marker, cumulative_miles[-1])
 
             station_index = indices[i]
 

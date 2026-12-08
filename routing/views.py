@@ -1,11 +1,8 @@
 from django.shortcuts import render
-
 # Create your views here.
 
 import re
-
 from django.db.models import Avg
-
 from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework import status
@@ -14,7 +11,7 @@ from .models import Station
 from .serializers import RouteRequestSerializer
 from .cache import get_station_cache
 from .routing import get_route
-from .route_stations import get_stations_along_route
+from .route_stations import get_stations_along_route, thin_route
 from .fuel_optimizer import (
     optimize_fuel_stops,
     FuelOptimizationError,
@@ -144,13 +141,19 @@ class RouteAPIView(APIView):
 
         # Find fuel stations within five miles of the route.
         try:
+            # Reduce route vertices and align mile markers with OSRM distance.
+            route_coordinates, cumulative_miles = thin_route(
+                route_coordinates,
+                total_distance,
+            )
+
             station_cache = get_station_cache()
 
             nearby_stations = get_stations_along_route(
                 route_coordinates,
+                cumulative_miles,
                 station_cache,
             )
-
         except Exception as exc:
             return Response(
                 {"error": f"Could not find fuel stations along the route: {exc}"},
