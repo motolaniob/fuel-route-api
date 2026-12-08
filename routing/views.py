@@ -1,13 +1,11 @@
-from django.shortcuts import render
-# Create your views here.
-
+import logging
+import hashlib
 import re
-from django.db.models import Avg
 from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework import status
-
-from .models import Station
+from django.core.cache import cache
+from .models import Station, City, normalize_city
 from .serializers import RouteRequestSerializer
 from .cache import get_station_cache
 from .routing import get_route
@@ -17,9 +15,11 @@ from .fuel_optimizer import (
     FuelOptimizationError,
 )
 
+logger = logging.getLogger(__name__)
 
 class LocationResolutionError(Exception):
     pass
+
 
 
 def resolve_location(value):
@@ -29,8 +29,7 @@ def resolve_location(value):
     1. Coordinates: "32.7767,-96.7970"
     2. City/state: "Dallas, TX"
 
-    City coordinates are calculated using the average coordinates
-    of fuel stations belonging to that city and state.
+    City coordinates come from the Gazetteer-backed City table.
     """
 
     value = value.strip()
@@ -46,10 +45,20 @@ def resolve_location(value):
         lng = float(coordinate_match.group(2))
 
         if not -90 <= lat <= 90:
-            raise LocationResolutionError("Latitude must be between -90 and 90.")
+            raise LocationResolutionError(
+                "Latitude must be between -90 and 90."
+            )
 
         if not -180 <= lng <= 180:
-            raise LocationResolutionError("Longitude must be between -180 and 180.")
+            raise LocationResolutionError(
+                "Longitude must be between -180 and 180."
+            )
+
+        # Restrict coordinate input to the continental US.
+        if not (24 <= lat <= 50 and -125 <= lng <= -66):
+            raise LocationResolutionError(
+                "Coordinates must be within the continental United States."
+            )
 
         return {
             "lat": lat,
@@ -72,24 +81,27 @@ def resolve_location(value):
             "State must be a two-letter US abbreviation, e.g. TX."
         )
 
-    location = Station.objects.filter(
-        city__iexact=city,
-        state__iexact=state,
-    ).aggregate(
-        lat=Avg("lat"),
-        lng=Avg("lng"),
-    )
+    # Normalize both inputs.
+    city_key = normalize_city(city)
+    state = state.upper()
 
-    if location["lat"] is None or location["lng"] is None:
+    # Look up the city in the Gazetteer-backed table.
+    location = City.objects.filter(
+        key=city_key,
+        state=state,
+    ).first()
+
+    if location is None:
         raise LocationResolutionError(
-            f"No fuel station coordinates found for {city}, {state.upper()}."
+            f"City '{city}, {state}' was not found in the US city database."
         )
 
     return {
-        "lat": location["lat"],
-        "lng": location["lng"],
-        "label": f"{city}, {state.upper()}",
+        "lat": location.lat,
+        "lng": location.lng,
+        "label": f"{location.name}, {location.state}",
     }
+
 
 
 class RouteAPIView(APIView):
@@ -103,9 +115,37 @@ class RouteAPIView(APIView):
                 serializer.errors,
                 status=status.HTTP_400_BAD_REQUEST,
             )
-
         start_input = serializer.validated_data["start"]
         finish_input = serializer.validated_data["finish"]
+
+        # Normalize input for consistent cache keys.
+        normalized_start = " ".join(start_input.lower().split())
+        normalized_finish = " ".join(finish_input.lower().split())
+
+        cache_identifier = (
+            f"{normalized_start}|{normalized_finish}"
+        )
+
+        cache_hash = hashlib.sha256(
+            cache_identifier.encode("utf-8")
+        ).hexdigest()
+
+        cache_key = f"route_response_{cache_hash}"
+
+        # Return cached response if available.
+        cached_result = cache.get(cache_key)
+
+        if cached_result is not None:
+            logger.info(
+                "Route response cache hit: %s",
+                cache_key,
+            )
+            return Response(cached_result)
+
+        logger.info(
+            "Route response cache miss: %s",
+            cache_key,
+        )
 
         # Resolve both locations.
         try:
@@ -120,14 +160,16 @@ class RouteAPIView(APIView):
 
         # Call the routing client exactly once.
         try:
+            logger.info("Calling routing service.")
             route_result = get_route(
                 (origin["lat"], origin["lng"]),
                 (destination["lat"], destination["lng"]),
             )
+        except RuntimeError:
+            logger.exception("Routing service failed.")
 
-        except RuntimeError as exc:
             return Response(
-                {"error": str(exc)},
+                {"error": "Routing service unavailable."},
                 status=status.HTTP_502_BAD_GATEWAY,
             )
 
@@ -154,10 +196,14 @@ class RouteAPIView(APIView):
                 cumulative_miles,
                 station_cache,
             )
-        except Exception as exc:
+        except ValueError:
+            logger.exception(
+                "Invalid data encountered while finding fuel stations."
+            )
+
             return Response(
-                {"error": f"Could not find fuel stations along the route: {exc}"},
-                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                {"error": "Could not process fuel stations along this route."},
+                status=status.HTTP_422_UNPROCESSABLE_ENTITY,
             )
 
         # Run fuel-stop optimization.
@@ -167,9 +213,21 @@ class RouteAPIView(APIView):
                 total_distance=total_distance,
             )
 
-        except FuelOptimizationError as exc:
+        except FuelOptimizationError:
+            logger.exception("Fuel optimization failed.")
+
             return Response(
-                {"error": str(exc)},
+                {"error": "No fuel station is reachable along this route."},
+                status=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            )
+
+        except ValueError:
+            logger.exception(
+                "Invalid input encountered during fuel optimization."
+            )
+
+            return Response(
+                {"error": "No fuel station is reachable along this route."},
                 status=status.HTTP_422_UNPROCESSABLE_ENTITY,
             )
 
@@ -213,17 +271,65 @@ class RouteAPIView(APIView):
             for lat, lng in route_coordinates
         ]
 
-        return Response({
+        # Build the GeoJSON route feature.
+        features = [
+            {
+                "type": "Feature",
+                "geometry": {
+                    "type": "LineString",
+                    "coordinates": geojson_coordinates,
+                },
+                "properties": {
+                    "name": "Driving route",
+                    "type": "route",
+                },
+            }
+        ]
+
+        # Add one GeoJSON Point feature for every fuel stop.
+        for stop in formatted_stops:
+            features.append({
+                "type": "Feature",
+                "geometry": {
+                    "type": "Point",
+                    "coordinates": [
+                        stop["lng"],
+                        stop["lat"],
+                    ],
+                },
+                "properties": {
+                    "name": stop["name"],
+                    "price": stop["price"],
+                    "gallons_bought": stop["gallons_bought"],
+                    "cost": stop["cost"],
+                    "mile_marker": stop["mile_marker"],
+                },
+            })
+
+        geojson = {
+            "type": "FeatureCollection",
+            "features": features,
+        }
+        response_data = {
             "start": origin["label"],
             "finish": destination["label"],
             "route": {
                 "type": "LineString",
                 "coordinates": geojson_coordinates,
             },
+            "geojson": geojson,
             "total_distance": round(total_distance, 2),
             "stops": formatted_stops,
             "total_fuel_cost": round(
                 optimization["total_fuel_cost"],
                 2,
             ),
-        })
+        }
+        # Cache successful responses for one hour.
+        cache.set(
+            cache_key,
+            response_data,
+            timeout=60 * 60,
+        )
+
+        return Response(response_data)

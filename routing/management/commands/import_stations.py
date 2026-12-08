@@ -1,27 +1,10 @@
 from django.core.management import BaseCommand, CommandError
 import pandas as pd
 from django.conf import settings
-from routing.models import Station
+from routing.models import Station, City, normalize_city
 from django.db import transaction
 
-def normalize_city(city):
-    city = city.str.strip().str.upper()
 
-    # Remove periods first
-    city = city.str.replace(".", "", regex=False)
-
-    # Normalize common city-name prefixes
-    replacements = {
-        r"^SAINT\s+": "ST ",
-        r"^MOUNT\s+": "MT ",
-        r"^FORT\s+": "FT ",
-        r"^MC\s+": "MC",
-    }
-
-    for pattern, replacement in replacements.items():
-        city = city.str.replace(pattern, replacement, regex=True)
-
-    return city.str.strip()
 
 class Command(BaseCommand):
     help = 'Imports Stations data and merge with long and lat'
@@ -68,18 +51,62 @@ class Command(BaseCommand):
         gaz['lng'] = gaz['lng'].astype(float)
         self.stdout.write(f"Gazetteer rows: {len(gaz)}")
 
-        # Normalize city names (both sides), strip place-type suffix (Gazetteer only)
-        df['city_key'] = normalize_city(df['city'])
-        gaz['city_key'] = normalize_city(gaz['city'])
+        # Normalize state abbreviations.
+        gaz["state"] = gaz["state"].str.strip().str.upper()
 
-        # Strip place-type suffix (Gazetteer only)
-        suffix = (r"\s+(CITY AND BOROUGH|CITY|TOWN|VILLAGE|CDP|BOROUGH|"
-                  r"MUNICIPALITY|TOWNSHIP|PLANTATION|COMUNIDAD|ZONA URBANA)$")
+        # Normalize city names using the shared function.
+        df["city_key"] = df["city"].map(normalize_city)
+        gaz["city_key"] = gaz["city"].map(normalize_city)
 
-        gaz['city_key'] = gaz['city_key'].str.replace(
-            suffix, "", regex=True
-        ).str.strip()
+        # Handle Gazetteer entries marked as (balance).
+        # These represent the main city rather than an individual
+        # municipality or government subdivision.
 
+        balance_mask = gaz["city"].str.contains(
+            r"\(balance\)",
+            case=False,
+            na=False,
+        )
+
+        balance_keys = (
+            gaz.loc[balance_mask, "city"]
+            .str.upper()
+            .str.replace(
+                r"\s*\(BALANCE\)$",
+                "",
+                regex=True,
+            )
+            .str.replace(
+                r"\s+(METROPOLITAN GOVERNMENT|METRO GOVERNMENT|"
+                r"UNIFIED GOVERNMENT|CONSOLIDATED GOVERNMENT|CITY)$",
+                "",
+                regex=True,
+            )
+            .str.split(r"[-/]", n=1)
+            .str[0]
+            .str.strip()
+        )
+
+        gaz.loc[balance_mask, "city_key"] = balance_keys
+
+        gaz.loc[balance_mask, "name"] = (
+            balance_keys.str.title()
+        )
+        # Preserve original Gazetteer capitalization for display.
+        # Remove only the place-type suffix, without changing the name.
+        gaz["name"] = (
+            gaz["city"]
+            .str.replace(
+                r"\s+(CITY AND BOROUGH|CITY|TOWN|VILLAGE|CDP|BOROUGH|"
+                r"MUNICIPALITY|TOWNSHIP|PLANTATION|COMUNIDAD|ZONA URBANA)"
+                r"(?=\s*(?:\(balance\))?\s*$)",
+                "",
+                regex=True,
+                case=False,
+            )
+            .str.strip()
+        )
+        gaz["city_key"] = gaz["name"].map(normalize_city)
         # One row per (city, state)
         gaz_before = len(gaz)
         gaz['is_cdp'] = gaz['city'].str.upper().str.endswith(' CDP')
@@ -104,6 +131,20 @@ class Command(BaseCommand):
         df = merged[~unmatched_mask].reset_index(drop=True)
         self.stdout.write(f"Stations with coordinates: {len(df)}")
 
+        # Build City objects from the deduplicated Gazetteer.
+        cities = [
+            City(
+                key=row.city_key,
+                name=row.name,
+                state=row.state,
+                lat=row.lat,
+                lng=row.lng,
+            )
+            for row in gaz.itertuples(index=False)
+        ]
+
+        if not cities:
+            raise CommandError("No cities found in the Gazetteer file")
 
         stations = [
             Station(
@@ -120,9 +161,22 @@ class Command(BaseCommand):
         ]
         if not stations:
             raise CommandError("No stations found to import from the file")
+
         with transaction.atomic():
+            # Replace existing data.
             Station.objects.all().delete()
-            Station.objects.bulk_create(stations, batch_size=1000)
+            City.objects.all().delete()
+
+            # Import new data.
+            Station.objects.bulk_create(
+                stations,
+                batch_size=1000,
+            )
+
+            City.objects.bulk_create(
+                cities,
+                batch_size=1000,
+            )
 
         self.stdout.write(
             self.style.SUCCESS(f"Successfully imported {len(stations)} stations")
