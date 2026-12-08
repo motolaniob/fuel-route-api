@@ -24,6 +24,7 @@ def optimize_fuel_stops(
     total_distance,
     tank_range=TANK_RANGE_MILES,
     mpg=FUEL_ECONOMY_MPG,
+    tank_capacity=TANK_CAPACITY_GALLONS,
 ):
     """
     Determine fuel stops and calculate the total fuel cost.
@@ -53,7 +54,6 @@ def optimize_fuel_stops(
     if mpg <= 0:
         raise ValueError("Fuel economy must be positive.")
 
-    tank_capacity = tank_range / mpg
 
     # Validate and sort stations.
     stations = sorted(

@@ -107,6 +107,8 @@ class Command(BaseCommand):
             .str.strip()
         )
         gaz["city_key"] = gaz["name"].map(normalize_city)
+        gaz.loc[balance_mask, "city_key"] = balance_keys
+        gaz.loc[balance_mask, "name"] = balance_keys.str.title()
         # One row per (city, state)
         gaz_before = len(gaz)
         gaz['is_cdp'] = gaz['city'].str.upper().str.endswith(' CDP')

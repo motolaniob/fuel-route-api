@@ -7,10 +7,12 @@ class RouteRequestSerializer(serializers.Serializer):
         required=True,
         allow_blank=False,
         trim_whitespace=True,
+        max_length=100,
     )
 
     finish = serializers.CharField(
         required=True,
         allow_blank=False,
         trim_whitespace=True,
+        max_length=100,
     )

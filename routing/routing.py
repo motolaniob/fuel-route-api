@@ -1,7 +1,7 @@
 import requests
 
 OSRM_URL = "https://router.project-osrm.org/route/v1/driving"
-
+METERS_PER_MILE = 1609.344
 
 def get_route(origin, destination):
     """
@@ -67,6 +67,6 @@ def get_route(origin, destination):
     ]
 
     # OSRM distance is in meters.
-    distance_miles = route["distance"] / 1609.344
+    distance_miles = route["distance"] / METERS_PER_MILE
 
     return route_coordinates, distance_miles

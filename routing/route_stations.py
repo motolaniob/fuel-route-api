@@ -3,7 +3,7 @@ import numpy as np
 
 EARTH_RADIUS_MILES = 3958.7613
 MAX_DISTANCE_MILES = 10.0
-MILES_PER_DEGREE_LATITUDE = EARTH_RADIUS_MILES * np.pi /180
+MILES_PER_DEGREE_LATITUDE = EARTH_RADIUS_MILES * np.pi / 180
 MAX_BOX_LATITUDE = 89.9  # keeps cos(latitude) above zero in the margin calculation
 
 def haversine(lat1, lng1, lat2, lng2):
@@ -184,7 +184,7 @@ def get_stations_along_route(
     if len(station_ids) == 0:
         return []
 
-    #Validate cumulative miles
+    # Validate cumulative miles
     cumulative_miles = np.asarray(cumulative_miles, dtype=float)
 
     if (
@@ -209,15 +209,15 @@ def get_stations_along_route(
 
     # Bounding-box prefilter.
     # A conservative margin is used to avoid excluding nearby stations.
-    lat_margin = max_distance / MILES_PER_DEGREE_LATITUDE 
+    lat_margin = max_distance / MILES_PER_DEGREE_LATITUDE
 
     max_abs_lat = min(
         MAX_BOX_LATITUDE,
         np.max(np.abs(route_lats)) + lat_margin,
     )
 
-    lng_margin = max_distance / (
-        MILES_PER_DEGREE_LATITUDE  * np.cos(np.radians(max_abs_lat))
+    lng_margin= max_distance / (
+        MILES_PER_DEGREE_LATITUDE * np.cos(np.radians(max_abs_lat))
     )
 
     candidate_mask = (

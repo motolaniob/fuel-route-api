@@ -181,7 +181,7 @@ class RouteAPIView(APIView):
 
         route_coordinates, total_distance = route_result
 
-        # Find fuel stations within five miles of the route.
+        # Find fuel stations within ten miles of the route.
         try:
             # Reduce route vertices and align mile markers with OSRM distance.
             route_coordinates, cumulative_miles = thin_route(
