@@ -175,31 +175,14 @@ def get_stations_along_route(
         raise ValueError("chunk_size must be positive.")
 
     # Get station arrays.
-    station_ids = np.asarray(station_cache["id"])
-    station_lats = np.asarray(station_cache["lat"], dtype=float)
-    station_lngs = np.asarray(station_cache["lng"], dtype=float)
-    station_prices = np.asarray(station_cache["price"], dtype=float)
+    # These have already been validated by load_station_cache().
+    station_ids = station_cache["id"]
+    station_lats = station_cache["lat"]
+    station_lngs = station_cache["lng"]
+    station_prices = station_cache["price"]
 
-    lengths = {
-        len(station_ids),
-        len(station_lats),
-        len(station_lngs),
-        len(station_prices),
-    }
-
-    if len(lengths) != 1:
-        raise ValueError("Station cache arrays must have equal lengths.")
-
-    if not all(
-        np.isfinite(values).all()
-        for values in (station_lats, station_lngs, station_prices)
-    ):
-        raise ValueError("Station cache contains invalid values.")
-
-    if np.any(np.abs(station_lats) > 90) or np.any(
-        np.abs(station_lngs) > 180
-    ):
-        raise ValueError("Station cache contains invalid coordinates.")
+    if len(station_ids) == 0:
+        return []
 
     #Validate cumulative miles
     cumulative_miles = np.asarray(cumulative_miles, dtype=float)
@@ -223,8 +206,6 @@ def get_stations_along_route(
     route_lats = route[:, 0]
     route_lngs = route[:, 1]
 
-    if len(station_ids) == 0:
-        return []
 
     # Bounding-box prefilter.
     # A conservative margin is used to avoid excluding nearby stations.
