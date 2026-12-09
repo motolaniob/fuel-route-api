@@ -328,16 +328,29 @@ class RouteAPIView(APIView):
             "type": "FeatureCollection",
             "features": features,
         }
+
+        number_of_stops = len(formatted_stops)
+
+        total_gallons = round(
+            sum(stop["gallons_bought"] for stop in formatted_stops),
+            2,
+        )
         response_data = {
-            "start": origin["label"],
-            "finish": destination["label"],
+            "journey": {
+                "start": origin["label"],
+                "finish": destination["label"],
+                "total_distance_miles": round(total_distance, 2),
+            },
+            "fuel_summary": {
+                "number_of_stops": number_of_stops,
+                "total_gallons_purchased": total_gallons,
+                "total_fuel_cost": round(
+                    optimization["total_fuel_cost"],
+                    2,
+                ),
+            },
+            "recommended_stops": formatted_stops,
             "geojson": geojson,
-            "total_distance": round(total_distance, 2),
-            "stops": formatted_stops,
-            "total_fuel_cost": round(
-                optimization["total_fuel_cost"],
-                2,
-            ),
         }
         # Cache successful responses for one hour.
         cache.set(
