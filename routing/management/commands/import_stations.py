@@ -56,7 +56,6 @@ class Command(BaseCommand):
 
         # Normalize city names using the shared function.
         df["city_key"] = df["city"].map(normalize_city)
-        gaz["city_key"] = gaz["city"].map(normalize_city)
 
         # Handle Gazetteer entries marked as (balance).
         # These represent the main city rather than an individual
@@ -87,11 +86,6 @@ class Command(BaseCommand):
             .str.strip()
         )
 
-        gaz.loc[balance_mask, "city_key"] = balance_keys
-
-        gaz.loc[balance_mask, "name"] = (
-            balance_keys.str.title()
-        )
         # Preserve original Gazetteer capitalization for display.
         # Remove only the place-type suffix, without changing the name.
         gaz["name"] = (
@@ -107,6 +101,9 @@ class Command(BaseCommand):
             .str.strip()
         )
         gaz["city_key"] = gaz["name"].map(normalize_city)
+
+        # Override balance entries with their main city names.
+
         gaz.loc[balance_mask, "city_key"] = balance_keys
         gaz.loc[balance_mask, "name"] = balance_keys.str.title()
         # One row per (city, state)

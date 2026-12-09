@@ -7,7 +7,7 @@ from rest_framework import status
 from django.core.cache import cache
 from .models import Station, City, normalize_city
 from .serializers import RouteRequestSerializer
-from .cache import get_station_cache
+from .cache import get_station_cache, StationDataNotLoadedError
 from .routing import get_route
 from .route_stations import get_stations_along_route, thin_route
 from .fuel_optimizer import (
@@ -122,6 +122,9 @@ class RouteAPIView(APIView):
         normalized_start = " ".join(start_input.lower().split())
         normalized_finish = " ".join(finish_input.lower().split())
 
+        normalized_start = re.sub(r"\s*,\s*", ", ", normalized_start)
+        normalized_finish = re.sub(r"\s*,\s*", ", ", normalized_finish)
+
         cache_identifier = (
             f"{normalized_start}|{normalized_finish}"
         )
@@ -196,6 +199,21 @@ class RouteAPIView(APIView):
                 cumulative_miles,
                 station_cache,
             )
+        except StationDataNotLoadedError:
+            logger.warning(
+                "No fuel stations found. Import station data first."
+            )
+
+            return Response(
+                {
+                    "error": (
+                        "Fuel station data has not been imported. "
+                        "Run 'python manage.py import_stations'."
+                    )
+                },
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
+
         except ValueError:
             logger.exception(
                 "Invalid data encountered while finding fuel stations."
@@ -214,7 +232,7 @@ class RouteAPIView(APIView):
             )
 
         except FuelOptimizationError:
-            logger.exception("Fuel optimization failed.")
+            logger.warning("Fuel optimization failed: no reachable fuel station.")
 
             return Response(
                 {"error": "No fuel station is reachable along this route."},
@@ -227,8 +245,8 @@ class RouteAPIView(APIView):
             )
 
             return Response(
-                {"error": "No fuel station is reachable along this route."},
-                status=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                {"error": "Fuel optimization failed due to invalid data."},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
             )
 
         # Retrieve complete station details for selected stops.
@@ -313,10 +331,6 @@ class RouteAPIView(APIView):
         response_data = {
             "start": origin["label"],
             "finish": destination["label"],
-            "route": {
-                "type": "LineString",
-                "coordinates": geojson_coordinates,
-            },
             "geojson": geojson,
             "total_distance": round(total_distance, 2),
             "stops": formatted_stops,

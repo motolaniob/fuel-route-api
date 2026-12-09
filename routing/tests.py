@@ -1,11 +1,10 @@
-from django.test import TestCase
-
-# Create your tests here.
 
 from unittest.mock import Mock, patch
+
 import numpy as np
 import requests
 from django.test import SimpleTestCase
+
 from routing import cache
 from routing.routing import get_route
 from routing.route_stations import (
@@ -18,13 +17,14 @@ from routing.fuel_optimizer import (
     FuelOptimizationError,
 )
 
+
 class StationCacheTests(SimpleTestCase):
 
     def setUp(self):
-        cache.station_cache = None
+        cache._station_cache = None
 
     def tearDown(self):
-        cache.station_cache = None
+        cache._station_cache = None
 
     @patch("routing.cache.Station.objects.values_list")
     def test_load_station_cache(self, mock_query):
@@ -45,12 +45,8 @@ class StationCacheTests(SimpleTestCase):
     def test_empty_station_cache(self, mock_query):
         mock_query.return_value = []
 
-        result = cache.load_station_cache()
-
-        self.assertEqual(len(result["id"]), 0)
-        self.assertEqual(len(result["lat"]), 0)
-        self.assertEqual(len(result["lng"]), 0)
-        self.assertEqual(len(result["price"]), 0)
+        with self.assertRaises(cache.StationDataNotLoadedError):
+            cache.load_station_cache()
 
 
 class RoutingTests(SimpleTestCase):
@@ -121,6 +117,7 @@ class RoutingTests(SimpleTestCase):
                 (41.8781, -87.6298),
             )
 
+
 class RouteStationTests(SimpleTestCase):
 
     def setUp(self):
@@ -167,15 +164,14 @@ class RouteStationTests(SimpleTestCase):
         distances = cumulative_route_distance(self.route)
 
         self.assertEqual(len(distances), 3)
-
         self.assertEqual(distances[0], 0)
-
         self.assertGreater(distances[1], 6)
         self.assertGreater(distances[2], distances[1])
 
     def test_stations_within_route_are_returned(self):
         results = get_stations_along_route(
             self.route,
+            cumulative_route_distance(self.route),
             self.station_cache,
         )
 
@@ -186,6 +182,7 @@ class RouteStationTests(SimpleTestCase):
     def test_stations_are_sorted_by_mile_marker(self):
         results = get_stations_along_route(
             self.route,
+            cumulative_route_distance(self.route),
             self.station_cache,
         )
 
@@ -211,6 +208,7 @@ class RouteStationTests(SimpleTestCase):
 
         results = get_stations_along_route(
             route,
+            cumulative_route_distance(route),
             station_cache,
         )
 
@@ -226,16 +224,37 @@ class RouteStationTests(SimpleTestCase):
             places=2,
         )
 
-    def test_station_outside_five_miles_is_excluded(self):
+    def test_station_within_ten_miles_is_included(self):
+        # Place a station approximately eight miles north
+        # of the middle of the route.
         station_cache = {
-            "id": np.array([20]),
-            "lat": np.array([33.1000]),
+            "id": np.array([30]),
+            "lat": np.array([32.8767 + 8 / 69]),
             "lng": np.array([-96.7970]),
             "price": np.array([3.50]),
         }
 
         results = get_stations_along_route(
             self.route,
+            cumulative_route_distance(self.route),
+            station_cache,
+        )
+
+        self.assertEqual(len(results), 1)
+        self.assertEqual(results[0]["id"], 30)
+        self.assertLess(results[0]["distance_from_route"], 10)
+
+    def test_station_outside_ten_miles_is_excluded(self):
+        station_cache = {
+            "id": np.array([20]),
+            "lat": np.array([33.1400]),
+            "lng": np.array([-96.7970]),
+            "price": np.array([3.50]),
+        }
+
+        results = get_stations_along_route(
+            self.route,
+            cumulative_route_distance(self.route),
             station_cache,
         )
 
@@ -243,6 +262,7 @@ class RouteStationTests(SimpleTestCase):
 
     def test_empty_route(self):
         results = get_stations_along_route(
+            [],
             [],
             self.station_cache,
         )
@@ -259,6 +279,7 @@ class RouteStationTests(SimpleTestCase):
 
         results = get_stations_along_route(
             self.route,
+            cumulative_route_distance(self.route),
             empty_cache,
         )
 
@@ -268,9 +289,11 @@ class RouteStationTests(SimpleTestCase):
         with self.assertRaises(ValueError):
             get_stations_along_route(
                 self.route,
+                cumulative_route_distance(self.route),
                 self.station_cache,
                 chunk_size=0,
             )
+
 
 class FuelOptimizerTests(SimpleTestCase):
 

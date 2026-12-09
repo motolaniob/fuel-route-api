@@ -6,6 +6,9 @@ from .models import Station
 
 _station_cache = None
 
+class StationDataNotLoadedError(Exception):
+    """Raised when no fuel stations have been imported."""
+
 
 def load_station_cache():
     global _station_cache
@@ -22,12 +25,10 @@ def load_station_cache():
     # Do not cache an empty dataset.
     # This allows a later request to retry after stations are imported.
     if not rows:
-        return {
-            "id": np.array([], dtype=np.int64),
-            "lat": np.array([], dtype=np.float64),
-            "lng": np.array([], dtype=np.float64),
-            "price": np.array([], dtype=np.float64),
-        }
+        raise StationDataNotLoadedError(
+            "No fuel stations found. Run "
+            "'python manage.py import_stations' first."
+        )
 
     ids, lat, lng, price = zip(*rows)
 
