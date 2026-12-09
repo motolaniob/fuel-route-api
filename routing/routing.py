@@ -1,14 +1,17 @@
+
 import requests
 
 OSRM_URL = "https://router.project-osrm.org/route/v1/driving"
 METERS_PER_MILE = 1609.344
+MAX_SNAP_DISTANCE_MILES = 5.0
+
 
 def get_route(origin, destination):
     """
     Calculate a driving route between two (lat, lng) points.
 
     Returns:
-        (coordinates, distance_miles) or None if no route exists.
+        (coordinates, distance_miles) or None if no valid route exists.
 
     Coordinates are returned as (lat, lng) tuples.
     """
@@ -45,13 +48,29 @@ def get_route(origin, destination):
         raise RuntimeError(f"OSRM request failed: {exc}") from exc
 
     # Handle unsuccessful routing responses.
-    if data.get("code") == "NoRoute" or data.get("code") == "NoSegment":
+    if data.get("code") in ("NoRoute", "NoSegment"):
         return None
 
     if data.get("code") != "Ok":
         raise RuntimeError(
             f"OSRM routing error: {data.get('message', data.get('code'))}"
         )
+
+    # Validate that both input coordinates snapped close enough to roads.
+    waypoints = data.get("waypoints", [])
+
+    if len(waypoints) != 2:
+        raise RuntimeError("OSRM returned invalid waypoint data.")
+
+    max_snap_distance = (
+        MAX_SNAP_DISTANCE_MILES * METERS_PER_MILE
+    )
+
+    for waypoint in waypoints:
+        snap_distance = waypoint.get("distance")
+
+        if snap_distance is None or snap_distance > max_snap_distance:
+            return None
 
     routes = data.get("routes", [])
 

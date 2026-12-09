@@ -13,7 +13,7 @@ It uses the supplied fuel price file for station prices and the free public OSRM
 Requires Python 3.12 or newer.
 
 ```bash
-git clone <this repo>
+git clone https://github.com/motolaniob/fuel-route-api
 cd <repo folder>
 
 python -m venv .venv
@@ -131,8 +131,7 @@ If two stations share a mile marker (they are in the same town), the cheaper one
 - Stations are loaded into NumPy arrays once, when the first request arrives, and later requests do no database reads for them.
 - Routes are thinned before any distance math, which keeps the station search small. On a long route the station search went from seconds and gigabytes of memory to a fraction of a second.
 - Completed responses are cached in memory for an hour, so a repeat request skips the routing call too.
-- Typical timings on my machine: [fill in after your Postman run: first request, repeat request].
-
+- Typical timings on my machine: Around 2s for the first request with subsequent identical requests taking under 10ms
 ## Project layout
 
 ```
